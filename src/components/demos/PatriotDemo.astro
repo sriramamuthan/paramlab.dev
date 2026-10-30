@@ -1,0 +1,256 @@
+---
+// Patriot at Dhahran: a clock that falls behind every tenth of a second, and a radar window that slides off the target.
+// Runs the lab's own simulation (src/lab/patriot.ts, synced from postmortem-lab).
+---
+
+<patriot-demo class="demo panel">
+  <div class="head">
+    <span class="label"><span class="tag">Fig. 04</span> Patriot battery · 100 hours without a restart</span>
+    <span class="label" data-outcome></span>
+  </div>
+
+  <div class="controls">
+    <fieldset>
+      <legend class="label">Restart the battery</legend>
+      <label><input type="radio" name="reboot" value="0" checked /> Never (as at Dhahran)</label>
+      <label><input type="radio" name="reboot" value="24" /> Once a day</label>
+      <label><input type="radio" name="reboot" value="8" /> Every 8 hours</label>
+    </fieldset>
+    <fieldset>
+      <legend class="label">Fix</legend>
+      <label><input type="checkbox" name="exact" /> Corrected software: work out the time without the loss</label>
+    </fieldset>
+  </div>
+
+  <div class="clock">
+    <button type="button" class="run" data-run>▶ Run</button>
+    <input type="range" min="0" max="100" value="0" step="0.25" aria-label="Hours running" data-scrub />
+    <span class="t"><span data-hours>0 h</span><small data-uptime>since switch-on</small></span>
+  </div>
+
+  <div class="board">
+    <div class="views">
+      <svg viewBox="0 0 360 96" class="sky" aria-label="Where the radar looks, and where the missile is" data-sky>
+        <line class="path" x1="0" x2="360" y1="50" y2="50" />
+        <rect class="window" y="22" height="56" data-window />
+        <line class="centre" y1="18" y2="82" data-centre />
+        <text class="window-label" y="15" data-window-label>where the radar looks</text>
+        <path class="missile" data-missile />
+        <text class="missile-label" y="92" text-anchor="middle" data-missile-label>Scud</text>
+      </svg>
+      <svg viewBox="0 0 360 150" class="chart" aria-label="How far the window has moved, hour by hour" data-chart>
+        <rect class="lost-zone" x="30" width="322" data-lost-zone />
+        <line class="axis" x1="30" x2="352" y1="128" y2="128" />
+        <line class="axis" x1="30" x2="30" y1="8" y2="128" />
+        <line class="limit" x1="30" x2="352" data-limit />
+        <text class="limit-label" x="34" data-limit-label>beyond this, no tracking</text>
+        <polyline class="shift" data-shift />
+        <circle class="now" r="3" data-now />
+        <text class="tick" x="30" y="142">0 h</text>
+        <text class="tick" x="352" y="142" text-anchor="end">100 h</text>
+        <text class="tick" x="26" y="12" text-anchor="end">700 m</text>
+      </svg>
+    </div>
+
+    <dl class="readout">
+      <div><dt class="label">Clock behind by</dt><dd data-error>0.0000 s</dd></div>
+      <div><dt class="label">Window moved</dt><dd data-shift-m>0 m</dd></div>
+      <div><dt class="label">Window off the missile</dt><dd data-shift-pct>0%</dd></div>
+      <div><dt class="label">Radar</dt><dd data-status>tracking</dd></div>
+    </dl>
+  </div>
+
+  <ol class="log" data-log aria-live="polite"></ol>
+</patriot-demo>
+
+<script>
+  import { DHAHRAN_HOURS, LOST_AT_SHIFT, WINDOW_HALF_LENGTH, firstMiss, readClock, type ClockOptions } from '../../lab/patriot.ts';
+
+  const MAX_SHIFT = 700; // m, top of the chart
+  const x = (h: number) => 30 + (h / DHAHRAN_HOURS) * 322;
+  const yShift = (m: number) => 128 - (Math.min(m, MAX_SHIFT) / MAX_SHIFT) * 120;
+  const limitM = LOST_AT_SHIFT * WINDOW_HALF_LENGTH;
+  const hoursText = (h: number) => (h < 10 ? h.toFixed(1) : h.toFixed(0));
+
+  class PatriotDemo extends HTMLElement {
+    connectedCallback() {
+      const $ = <T extends Element>(sel: string) => this.querySelector<T>(sel)!;
+      const scrub = $<HTMLInputElement>('[data-scrub]');
+      const run = $<HTMLButtonElement>('[data-run]');
+      const log = $<HTMLOListElement>('[data-log]');
+      $('[data-limit]').setAttribute('y1', String(yShift(limitM)));
+      $('[data-limit]').setAttribute('y2', String(yShift(limitM)));
+      $('[data-limit-label]').setAttribute('y', String(yShift(limitM) - 4));
+      $('[data-lost-zone]').setAttribute('y', '8');
+      $('[data-lost-zone]').setAttribute('height', String(yShift(limitM) - 8));
+      let options: ClockOptions = {};
+      let miss: number | undefined;
+      let timer = 0;
+
+      const configure = () => {
+        const every = Number($<HTMLInputElement>('[name=reboot]:checked').value);
+        options = { exactTime: $<HTMLInputElement>('[name=exact]').checked };
+        if (every) options.rebootEveryHours = every;
+        miss = firstMiss(DHAHRAN_HOURS, options);
+        draw();
+      };
+
+      const draw = () => {
+        const hours = Number(scrub.value);
+        const r = readClock(hours, options);
+
+        // Sky: the missile sits still on the right; the window lags behind it by the shift.
+        const scale = 0.17; // px per metre
+        const missile = 300;
+        const centre = missile - r.windowShift * scale;
+        const half = WINDOW_HALF_LENGTH * scale;
+        $('[data-window]').setAttribute('x', String(centre - half));
+        $('[data-window]').setAttribute('width', String(half * 2));
+        $('[data-centre]').setAttribute('x1', String(centre));
+        $('[data-centre]').setAttribute('x2', String(centre));
+        $('[data-window-label]').setAttribute('x', String(Math.max(2, centre - half + 3)));
+        $('[data-missile]').setAttribute('d', `M ${missile - 14} 50 H ${missile + 10} m -6 -5 l 6 5 l -6 5`);
+        $('[data-missile-label]').setAttribute('x', String(missile));
+
+        // Chart: the shift from switch-on to now, sampled every quarter hour.
+        const points: string[] = [];
+        for (let h = 0; h <= hours + 1e-9; h += 0.25) points.push(`${x(h).toFixed(1)},${yShift(readClock(h, options).windowShift).toFixed(1)}`);
+        $('[data-shift]').setAttribute('points', points.join(' '));
+        $('[data-now]').setAttribute('cx', String(x(hours)));
+        $('[data-now]').setAttribute('cy', String(yShift(r.windowShift)));
+
+        this.toggleAttribute('data-lost', !r.tracks);
+        $('[data-hours]').textContent = `${hoursText(hours)} h`;
+        $('[data-uptime]').textContent = options.rebootEveryHours ? `${hoursText(r.uptimeHours)} h since restart` : 'since switch-on';
+        $('[data-error]').textContent = `${r.clockError.toFixed(4)} s`;
+        $('[data-shift-m]').textContent = `${Math.round(r.windowShift)} m`;
+        $('[data-shift-pct]').textContent = `${Math.round(r.shiftFraction * 100)}%`;
+        $('[data-status]').textContent = r.tracks ? 'tracking' : 'missile outside the window';
+        $('[data-outcome]').textContent = hours < DHAHRAN_HOURS ? (r.tracks ? '● Tracking' : '■ Can’t track') : r.tracks ? '● Scud tracked' : '■ Scud not tracked';
+
+        // Log: what happens on the way to 100 hours.
+        const lines: [number, string][] = [[0, 'Switched on. The clock starts counting tenths of a second.']];
+        if (options.rebootEveryHours) {
+          const restarts = Math.floor(hours / options.rebootEveryHours);
+          if (restarts > 0) lines.push([restarts * options.rebootEveryHours, `Restart ${restarts}: the clock goes back to zero (about 60 to 90 seconds offline).`]);
+        }
+        if (hours >= 8 && !options.exactTime && !(options.rebootEveryHours && options.rebootEveryHours <= 8)) {
+          lines.push([8, 'The window has slid 20%. This is what the Israeli data showed.']);
+        }
+        if (miss !== undefined && hours >= miss) lines.push([miss, 'The window is now more than half its length off the missile. A Scud would not be tracked.']);
+        if (hours >= DHAHRAN_HOURS) {
+          lines.push([DHAHRAN_HOURS, r.tracks
+            ? `100 hours. The Scud arrives, and is ${Math.round(r.windowShift)} m from the centre of the window: tracked.`
+            : `100 hours, as at Dhahran. The radar looks ${Math.round(r.windowShift)} m behind the Scud. No track, no launch.`]);
+        }
+        lines.sort((a, b) => a[0] - b[0]);
+        log.replaceChildren(...lines.slice(-4).map(([at, text]) => {
+          const li = document.createElement('li');
+          li.innerHTML = `<span>${hoursText(at)} h</span> `;
+          li.append(text);
+          return li;
+        }));
+      };
+
+      const stop = () => {
+        cancelAnimationFrame(timer);
+        timer = 0;
+        run.textContent = '▶ Run';
+      };
+
+      run.addEventListener('click', () => {
+        if (timer) return stop();
+        if (Number(scrub.value) >= DHAHRAN_HOURS) scrub.value = '0';
+        run.textContent = '■ Stop';
+        let last = performance.now();
+        let pos = Number(scrub.value);
+        const tick = (now: number) => {
+          pos = Math.min(DHAHRAN_HOURS, pos + ((now - last) / 10000) * DHAHRAN_HOURS); // 100 hours in 10 s
+          last = now;
+          scrub.value = String(pos);
+          draw();
+          if (pos >= DHAHRAN_HOURS) return stop();
+          timer = requestAnimationFrame(tick);
+        };
+        timer = requestAnimationFrame(tick);
+      });
+      scrub.addEventListener('input', () => {
+        stop();
+        draw();
+      });
+      this.querySelectorAll('input:not([data-scrub])').forEach((i) => i.addEventListener('change', () => {
+        stop();
+        configure();
+      }));
+      configure();
+    }
+  }
+  customElements.define('patriot-demo', PatriotDemo);
+</script>
+
+<style>
+  patriot-demo { display: block; margin: 2rem 0; padding: 1.1rem 1.2rem 1.2rem; --state: var(--explore); }
+  patriot-demo[data-lost] { --state: var(--lab); border-color: color-mix(in srgb, var(--lab) 50%, var(--rule)); }
+  .head { display: flex; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+  .head [data-outcome] { color: var(--state); }
+  .tag { color: var(--lab); margin-right: 0.4rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 0.8rem 2rem; margin: 1rem 0; }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.3rem; align-content: start; }
+  legend { padding: 0; margin-bottom: 0.3rem; }
+  fieldset label { font-size: 0.92rem; display: flex; gap: 0.45rem; align-items: center; }
+  input[type='radio'], input[type='checkbox'] { accent-color: var(--ink); }
+
+  .clock { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+  .run {
+    padding: 0.5rem 0.9rem;
+    font: 500 0.74rem var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background: var(--ink);
+    color: var(--bg);
+    border: 0;
+    cursor: pointer;
+  }
+  .run:hover { background: var(--lab); color: #fff; }
+  .clock input { flex: 1; min-width: 8rem; accent-color: var(--state); }
+  .t { font: 600 1rem var(--font-mono); display: grid; text-align: right; min-width: 7.5em; }
+  .t small { font: 500 0.66rem var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+  .board { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 1rem; margin: 1rem 0 0.8rem; align-items: center; }
+  @media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
+  .views { display: grid; gap: 0.6rem; }
+  .sky, .chart { width: 100%; height: auto; border: 1px solid var(--rule); background: var(--bg); }
+  .path { stroke: var(--rule); stroke-dasharray: 2 4; }
+  .window { fill: color-mix(in srgb, var(--state) 14%, transparent); stroke: var(--state); stroke-width: 1.5; }
+  .centre { stroke: var(--state); stroke-dasharray: 3 3; }
+  .window-label, .missile-label, .limit-label, .tick { font: 500 8px var(--font-mono); }
+  .window-label { fill: var(--state); text-transform: uppercase; }
+  .missile { stroke: var(--ink); stroke-width: 2.5; fill: none; }
+  .missile-label { fill: var(--ink); text-transform: uppercase; }
+  .axis { stroke: var(--rule); }
+  .tick { fill: var(--muted); }
+  .lost-zone { fill: color-mix(in srgb, var(--lab) 8%, transparent); }
+  .limit { stroke: var(--lab); stroke-dasharray: 4 4; }
+  .limit-label { fill: var(--lab); }
+  .shift { fill: none; stroke: var(--state); stroke-width: 2; }
+  .now { fill: var(--ink); }
+
+  .readout { margin: 0; display: grid; gap: 0.6rem; }
+  .readout div { padding: 0.45rem 0.6rem; border: 1px solid var(--rule); background: var(--surface); }
+  .readout dd { margin: 0.15rem 0 0; font: 600 1.15rem var(--font-mono); font-variant-numeric: tabular-nums; }
+  .readout [data-status] { color: var(--state); font-size: 0.95rem; }
+
+  .log {
+    list-style: none;
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border-left: 3px solid var(--state);
+    background: var(--bg);
+    font-size: 0.88rem;
+    min-height: 6.5em;
+    display: grid;
+    align-content: start;
+    gap: 0.25rem;
+  }
+  .log :global(span) { font: 500 0.75rem var(--font-mono); color: var(--muted); }
+</style>
