@@ -1,0 +1,262 @@
+---
+// Therac-25 at Tyler: a fast edit on the console races the task that sets up the beam.
+// Runs the lab's own simulation (src/lab/therac-25.ts, synced from postmortem-lab).
+---
+
+<therac-demo class="demo panel">
+  <div class="head">
+    <span class="label"><span class="tag">Fig. 05</span> Therac-25 · fixing a typo at the console</span>
+    <span class="label" data-outcome></span>
+  </div>
+
+  <div class="controls">
+    <label class="slider">
+      <span class="label">Operator starts fixing X → E at <b data-edit-at-v>2.0 s</b></span>
+      <input type="range" min="0" max="12" step="0.5" value="2" data-edit-at />
+    </label>
+    <label class="slider">
+      <span class="label">The fix takes <b data-edit-takes-v>3.0 s</b></span>
+      <input type="range" min="1" max="6" step="0.5" value="3" data-edit-takes />
+    </label>
+    <fieldset>
+      <legend class="label">Fixes</legend>
+      <label><input type="checkbox" name="watch" /> Software keeps watching for edits all 8 seconds</label>
+      <label><input type="checkbox" name="interlock" /> Hardware lock checks the target before firing</label>
+    </fieldset>
+  </div>
+
+  <div class="clock">
+    <button type="button" class="run" data-run>▶ Run</button>
+    <input type="range" min="0" max="100" value="0" step="1" aria-label="Time" data-scrub />
+    <span class="t"><span data-time>0.0 s</span><small data-phase>data entry</small></span>
+  </div>
+
+  <div class="board">
+    <svg viewBox="0 0 360 64" class="timeline" aria-label="Timeline: magnet setting and the operator's edit" data-timeline>
+      <g data-magnets></g>
+      <rect class="edit" y="36" height="9" data-edit />
+      <text class="small edit-label" y="58" data-edit-label>operator fixes X → E</text>
+      <line class="now" y1="6" y2="50" data-now />
+      <text class="small magnet-label" x="4" y="9">setting magnets (8 s)</text>
+    </svg>
+
+    <dl class="cards">
+      <div><dt class="label">Screen says</dt><dd data-screen>X-ray</dd></div>
+      <div data-beam-card><dt class="label">Beam power set for</dt><dd data-beam>—</dd></div>
+      <div><dt class="label">Turntable</dt><dd data-turntable>X-ray</dd></div>
+    </dl>
+
+    <svg viewBox="0 0 360 70" class="beam" aria-label="The beam, the target and the patient" data-beam-svg>
+      <rect x="4" y="24" width="26" height="22" class="gun" />
+      <rect x="30" class="ray" data-ray />
+      <rect x="166" width="14" height="26" class="target" data-target />
+      <text class="small" x="173" y="66" text-anchor="middle" data-target-label>target in path</text>
+      <circle cx="336" cy="35" r="16" class="patient" data-patient />
+      <text class="small" x="336" y="66" text-anchor="middle">patient</text>
+    </svg>
+  </div>
+
+  <ol class="log" data-log aria-live="polite"></ol>
+</therac-demo>
+
+<script>
+  import { treat, type Mode, type Treatment } from '../../lab/therac-25.ts';
+
+  const name = (m: Mode | null) => (m === null ? '—' : m === 'x' ? 'X-ray' : 'electron');
+  const X_MAX = 22; // seconds shown on the timeline
+  const x = (s: number) => 4 + (Math.min(s, X_MAX) / X_MAX) * 352;
+
+  class TheracDemo extends HTMLElement {
+    connectedCallback() {
+      const $ = <T extends Element>(sel: string) => this.querySelector<T>(sel)!;
+      const scrub = $<HTMLInputElement>('[data-scrub]');
+      const run = $<HTMLButtonElement>('[data-run]');
+      const editAt = $<HTMLInputElement>('[data-edit-at]');
+      const editTakes = $<HTMLInputElement>('[data-edit-takes]');
+      let result: Treatment;
+      let timer = 0;
+
+      const simulate = () => {
+        $('[data-edit-at-v]').textContent = `${Number(editAt.value).toFixed(1)} s`;
+        $('[data-edit-takes-v]').textContent = `${Number(editTakes.value).toFixed(1)} s`;
+        result = treat({
+          editAt: Number(editAt.value),
+          editTakes: Number(editTakes.value),
+          watchWholeMagnetTime: $<HTMLInputElement>('[name=watch]').checked,
+          hardwareInterlock: $<HTMLInputElement>('[name=interlock]').checked,
+        });
+        scrub.max = String(result.frames.length - 1);
+        // Timeline: every stretch the magnets were being set, and the operator's edit.
+        const bands: string[] = [];
+        let from: number | null = null;
+        for (const f of result.frames) {
+          if (f.phase === 'setting magnets' && from === null) from = f.t;
+          if (f.phase !== 'setting magnets' && from !== null) {
+            bands.push(`<rect class="magnet" x="${x(from)}" y="13" width="${x(f.t) - x(from)}" height="18" />`);
+            from = null;
+          }
+        }
+        $('[data-magnets]').innerHTML = bands.join('');
+        const a = Number(editAt.value);
+        const b = a + Number(editTakes.value);
+        $('[data-edit]').setAttribute('x', String(x(a)));
+        $('[data-edit]').setAttribute('width', String(x(b) - x(a)));
+        $('[data-edit-label]').setAttribute('x', String(Math.min(x(a), 250)));
+        draw();
+      };
+
+      const draw = () => {
+        const i = Number(scrub.value);
+        const f = result.frames[i]!;
+        const done = i >= result.frames.length - 1;
+        const firing = f.phase === 'beam on';
+        const mismatch = f.beamSetFor !== null && f.beamSetFor !== f.turntable;
+        const danger = firing && result.outcome === 'overdose';
+
+        $('[data-time]').textContent = `${f.t.toFixed(1)} s`;
+        $('[data-phase]').textContent = f.phase;
+        $('[data-now]').setAttribute('x1', String(x(f.t)));
+        $('[data-now]').setAttribute('x2', String(x(f.t)));
+        $('[data-screen]').textContent = name(f.screen);
+        $('[data-beam]').textContent = name(f.beamSetFor);
+        $('[data-turntable]').textContent = name(f.turntable);
+        $('[data-beam-card]').toggleAttribute('data-bad', mismatch);
+
+        // The beam: outline while only set up, solid when firing (unless the lock blocks it).
+        const strong = f.beamSetFor === 'x';
+        const ray = $('[data-ray]');
+        ray.setAttribute('y', String(strong ? 27 : 33));
+        ray.setAttribute('height', String(strong ? 16 : 4));
+        ray.setAttribute('width', String(f.beamSetFor === null ? 0 : 290));
+        ray.setAttribute('class', `ray ${firing && result.outcome !== 'blocked' ? 'firing' : 'armed'}${strong ? ' strong' : ''}`);
+        const target = $('[data-target]');
+        target.setAttribute('y', f.turntable === 'x' ? '22' : '0');
+        target.setAttribute('class', `target ${f.turntable === 'x' ? 'in' : 'out'}`);
+        $('[data-target-label]').textContent = f.turntable === 'x' ? 'target in path' : 'target moved away';
+        this.toggleAttribute('data-danger', danger);
+
+        const outcome: Record<string, string> = {
+          overdose: '■ Overdose',
+          blocked: '● Beam blocked by the lock',
+          electron: '● Correct electron treatment',
+          'x-ray': '● Correct X-ray treatment',
+        };
+        $('[data-outcome]').textContent = done ? outcome[result.outcome]! : '● Running';
+
+        const lines = result.log.filter((l) => l.t <= f.t + 1e-9).slice(-5);
+        $('[data-log]').replaceChildren(...lines.map((l) => {
+          const li = document.createElement('li');
+          li.innerHTML = `<span>${l.t.toFixed(1)} s · ${l.who}</span> `;
+          li.append(l.text);
+          return li;
+        }));
+      };
+
+      const stop = () => {
+        cancelAnimationFrame(timer);
+        timer = 0;
+        run.textContent = '▶ Run';
+      };
+
+      run.addEventListener('click', () => {
+        if (timer) return stop();
+        if (Number(scrub.value) >= Number(scrub.max)) scrub.value = '0';
+        run.textContent = '■ Stop';
+        let last = performance.now();
+        let pos = Number(scrub.value);
+        const tick = (now: number) => {
+          pos = Math.min(Number(scrub.max), pos + ((now - last) / 1000) * 10 * 1.5); // 1.5× real time (10 frames per second)
+          last = now;
+          scrub.value = String(Math.floor(pos));
+          draw();
+          if (pos >= Number(scrub.max)) return stop();
+          timer = requestAnimationFrame(tick);
+        };
+        timer = requestAnimationFrame(tick);
+      });
+      scrub.addEventListener('input', () => {
+        stop();
+        draw();
+      });
+      this.querySelectorAll('input:not([data-scrub])').forEach((el) => el.addEventListener('input', () => {
+        stop();
+        scrub.value = '0';
+        simulate();
+      }));
+      simulate();
+    }
+  }
+  customElements.define('therac-demo', TheracDemo);
+</script>
+
+<style>
+  therac-demo { display: block; margin: 2rem 0; padding: 1.1rem 1.2rem 1.2rem; --state: var(--explore); }
+  therac-demo[data-danger] { --state: var(--lab); border-color: color-mix(in srgb, var(--lab) 50%, var(--rule)); }
+  .head { display: flex; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+  .head [data-outcome] { color: var(--state); }
+  .tag { color: var(--lab); margin-right: 0.4rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 0.8rem 2rem; margin: 1rem 0; }
+  .slider { display: grid; gap: 0.3rem; min-width: 14rem; flex: 1; }
+  .slider b { color: var(--ink); }
+  .slider input { accent-color: var(--ink); }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.3rem; align-content: start; }
+  legend { padding: 0; margin-bottom: 0.3rem; }
+  fieldset label { font-size: 0.92rem; display: flex; gap: 0.45rem; align-items: center; }
+  input[type='checkbox'] { accent-color: var(--ink); }
+
+  .clock { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+  .run {
+    padding: 0.5rem 0.9rem;
+    font: 500 0.74rem var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background: var(--ink);
+    color: var(--bg);
+    border: 0;
+    cursor: pointer;
+  }
+  .run:hover { background: var(--lab); color: #fff; }
+  .clock input { flex: 1; min-width: 8rem; accent-color: var(--state); }
+  .t { font: 600 1rem var(--font-mono); display: grid; text-align: right; min-width: 7.5em; }
+  .t small { font: 500 0.66rem var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+  .board { display: grid; gap: 0.7rem; margin: 1rem 0 0.8rem; }
+  .timeline, .beam { width: 100%; height: auto; border: 1px solid var(--rule); background: var(--bg); }
+  .small { font: 500 7.5px var(--font-mono); fill: var(--muted); text-transform: uppercase; }
+  .magnet-label { fill: var(--lab); }
+  :global(therac-demo .magnet) { fill: color-mix(in srgb, var(--lab) 16%, transparent); }
+  .edit { fill: var(--ink); }
+  .now { stroke: var(--ink); stroke-width: 1.5; }
+
+  .cards { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+  @media (max-width: 520px) { .cards { grid-template-columns: 1fr; } }
+  .cards div { padding: 0.45rem 0.6rem; border: 1px solid var(--rule); background: var(--surface); }
+  .cards div[data-bad] { border-color: var(--lab); }
+  .cards div[data-bad] dt { color: var(--lab); }
+  .cards dd { margin: 0.15rem 0 0; font: 600 1.1rem var(--font-mono); }
+
+  .gun { fill: var(--ink); }
+  .ray { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+  .ray.strong { stroke: var(--lab); }
+  .ray.firing { fill: var(--ink); stroke: none; }
+  therac-demo[data-danger] .ray.firing { fill: var(--lab); }
+  .target { stroke: var(--muted); stroke-width: 1; }
+  .target.in { fill: var(--muted); }
+  .target.out { fill: none; stroke-dasharray: 3 2; }
+  .patient { fill: color-mix(in srgb, #d9a07a 45%, var(--panel)); }
+  therac-demo[data-danger] .patient { fill: var(--lab); }
+
+  .log {
+    list-style: none;
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border-left: 3px solid var(--state);
+    background: var(--bg);
+    font-size: 0.88rem;
+    min-height: 8.5em;
+    display: grid;
+    align-content: start;
+    gap: 0.25rem;
+  }
+  .log :global(span) { font: 500 0.75rem var(--font-mono); color: var(--muted); }
+</style>
