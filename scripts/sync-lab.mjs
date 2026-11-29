@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const LAB = new URL('../../postmortem-lab/', import.meta.url);
 const OUT = new URL('../src/lab/', import.meta.url);
 const FILES = {
+  'deploy.ts': 'packages/toolkit/src/deploy.ts',
   'fixedpoint.ts': 'packages/toolkit/src/fixedpoint.ts',
   'numeric.ts': 'packages/toolkit/src/numeric.ts',
   'redundancy.ts': 'packages/toolkit/src/redundancy.ts',
@@ -14,6 +15,7 @@ const FILES = {
   'mars-climate-orbiter.ts': 'incidents/02-mars-climate-orbiter/src/cruise.ts',
   'patriot.ts': 'incidents/03-patriot/src/clock.ts',
   'therac-25.ts': 'incidents/04-therac-25/src/treat.ts',
+  'knight-capital.ts': 'incidents/05-knight-capital/src/router.ts',
 };
 
 for (const [name, from] of Object.entries(FILES)) {
@@ -25,6 +27,6 @@ for (const [name, from] of Object.entries(FILES)) {
 }
 writeFileSync(
   new URL('toolkit.ts', OUT),
-  "// Copied toolkit entry point; see scripts/sync-lab.mjs.\nexport * from './fixedpoint.ts';\nexport * from './numeric.ts';\nexport * from './redundancy.ts';\nexport * from './scheduler.ts';\nexport * from './units.ts';\n",
+  "// Copied toolkit entry point; see scripts/sync-lab.mjs.\nexport * from './deploy.ts';\nexport * from './fixedpoint.ts';\nexport * from './numeric.ts';\nexport * from './redundancy.ts';\nexport * from './scheduler.ts';\nexport * from './units.ts';\n",
 );
 console.log(`Synced ${Object.keys(FILES).length} files into src/lab/`);

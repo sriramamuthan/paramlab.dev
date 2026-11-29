@@ -1,0 +1,226 @@
+---
+// Knight Capital, 1 August 2012: eight servers, one missed by the update, and an old switch.
+// Runs the lab's own simulation (src/lab/knight-capital.ts, synced from postmortem-lab).
+---
+
+<knight-demo class="demo panel">
+  <div class="head">
+    <span class="label"><span class="tag">Fig. 06</span> Knight Capital · 9:30 to 10:15 a.m.</span>
+    <span class="label" data-outcome></span>
+  </div>
+
+  <div class="controls">
+    <fieldset>
+      <legend class="label">On the morning</legend>
+      <label><input type="checkbox" name="rollback" checked /> Staff remove the update from the 7 good servers (as happened)</label>
+    </fieldset>
+    <fieldset>
+      <legend class="label">Fixes</legend>
+      <label><input type="checkbox" name="verify" /> A second person checks all 8 servers before the open</label>
+      <label><input type="checkbox" name="delete" /> Delete the old program instead of reusing its switch</label>
+      <label><input type="checkbox" name="brake" /> Automatic brake: a server that sends more than it was asked for stops itself</label>
+    </fieldset>
+  </div>
+
+  <div class="clock">
+    <button type="button" class="run" data-run>▶ Run the morning</button>
+    <input type="range" min="0" max="270" value="0" step="1" aria-label="Time of day" data-scrub />
+    <span class="t"><span data-time>9:30</span><small>a.m. ET</small></span>
+  </div>
+
+  <div class="servers" data-servers aria-label="The eight servers"></div>
+  <p class="legend">
+    <span class="key new"></span> new code <span class="key old"></span> old code <span class="key runaway"></span> running away
+    <span class="key halted"></span> stopped by the brake
+  </p>
+
+  <dl class="readout">
+    <div><dt class="label">Trades made</dt><dd data-trades>0</dd></div>
+    <div><dt class="label">Shares</dt><dd data-shares>0</dd></div>
+    <div class="loss"><dt class="label">Loss</dt><dd data-loss>$0</dd></div>
+  </dl>
+
+  <svg viewBox="0 0 360 80" class="chart" aria-label="Loss over the morning" data-chart>
+    <line class="axis" x1="4" x2="356" y1="70" y2="70" />
+    <line class="rollback" y1="6" y2="70" data-rollback />
+    <polyline class="line" data-line />
+    <text class="tick" x="4" y="79">9:30</text>
+    <text class="tick" x="356" y="79" text-anchor="end">10:15</text>
+    <text class="tick" x="356" y="10" text-anchor="end">$460M</text>
+  </svg>
+
+  <ol class="log" data-log aria-live="polite"></ol>
+</knight-demo>
+
+<script>
+  import { MINUTES, ROLLBACK_MINUTE, SEC, morning, type Morning } from '../../lab/knight-capital.ts';
+
+  const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+  const clock = (s: number) => {
+    const m = 30 + Math.floor(s / 60);
+    return `${9 + Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  };
+  const x = (s: number) => 4 + (s / (MINUTES * 60)) * 352;
+  const y = (loss: number) => 70 - Math.min(1, loss / SEC.loss) * 62;
+
+  class KnightDemo extends HTMLElement {
+    connectedCallback() {
+      const $ = <T extends Element>(sel: string) => this.querySelector<T>(sel)!;
+      const scrub = $<HTMLInputElement>('[data-scrub]');
+      const run = $<HTMLButtonElement>('[data-run]');
+      const servers = $('[data-servers]');
+      servers.innerHTML = Array.from({ length: 8 }, (_, i) => `<div class="server" data-n="${i}"><span>${i + 1}</span></div>`).join('');
+      $('[data-rollback]').setAttribute('x1', String(x(ROLLBACK_MINUTE * 60)));
+      $('[data-rollback]').setAttribute('x2', String(x(ROLLBACK_MINUTE * 60)));
+      let result: Morning;
+      let timer = 0;
+
+      const simulate = () => {
+        const checked = (n: string) => $<HTMLInputElement>(`[name=${n}]`).checked;
+        result = morning({
+          rollbackMinute: checked('rollback') ? ROLLBACK_MINUTE : null,
+          verifyDeploy: checked('verify'),
+          deleteDeadCode: checked('delete'),
+          brake: checked('brake'),
+        });
+        scrub.max = String(result.frames.length - 1);
+        $('[data-rollback]').toggleAttribute('hidden', !checked('rollback'));
+        draw();
+      };
+
+      const draw = () => {
+        const i = Number(scrub.value);
+        const f = result.frames[i]!;
+        const done = i >= result.frames.length - 1;
+        $('[data-time]').textContent = clock(f.t);
+        f.servers.forEach((s, n) => {
+          const el = servers.children[n] as HTMLElement;
+          el.dataset.state = s.halted ? 'halted' : s.runaway > 0 ? 'runaway' : s.code === 'rlp' ? 'new' : 'old';
+          el.title = `Server ${n + 1}: ${el.dataset.state}`;
+        });
+        $('[data-trades]').textContent = f.executions.toLocaleString('en-US');
+        $('[data-shares]').textContent = f.shares.toLocaleString('en-US');
+        $('[data-loss]').textContent = money(f.loss);
+        this.toggleAttribute('data-bad', f.loss > 0);
+        $('[data-line]').setAttribute('points', result.frames.slice(0, i + 1).map((fr) => `${x(fr.t).toFixed(1)},${y(fr.loss).toFixed(1)}`).join(' '));
+        $('[data-outcome]').textContent = !done ? (f.loss > 0 ? '■ Running away' : '● Trading normally') : result.loss > 0 ? `■ Lost ${money(result.loss)}` : '● Nothing lost';
+
+        const lines = result.log.filter((l) => l.t <= f.t).sort((a, b) => a.t - b.t).slice(-4);
+        $('[data-log]').replaceChildren(...lines.map((l) => {
+          const li = document.createElement('li');
+          li.innerHTML = `<span>${l.t < 0 ? 'before 9:30' : clock(l.t)}</span> `;
+          li.append(l.text);
+          return li;
+        }));
+      };
+
+      const stop = () => {
+        cancelAnimationFrame(timer);
+        timer = 0;
+        run.textContent = '▶ Run the morning';
+      };
+
+      run.addEventListener('click', () => {
+        if (timer) return stop();
+        if (Number(scrub.value) >= Number(scrub.max)) scrub.value = '0';
+        run.textContent = '■ Stop';
+        let last = performance.now();
+        let pos = Number(scrub.value);
+        const tick = (now: number) => {
+          pos = Math.min(Number(scrub.max), pos + ((now - last) / 15000) * Number(scrub.max)); // the morning in 15 s
+          last = now;
+          scrub.value = String(Math.floor(pos));
+          draw();
+          if (pos >= Number(scrub.max)) return stop();
+          timer = requestAnimationFrame(tick);
+        };
+        timer = requestAnimationFrame(tick);
+      });
+      scrub.addEventListener('input', () => {
+        stop();
+        draw();
+      });
+      this.querySelectorAll('input:not([data-scrub])').forEach((el) => el.addEventListener('change', () => {
+        stop();
+        simulate();
+      }));
+      simulate();
+    }
+  }
+  customElements.define('knight-demo', KnightDemo);
+</script>
+
+<style>
+  knight-demo { display: block; margin: 2rem 0; padding: 1.1rem 1.2rem 1.2rem; --state: var(--explore); }
+  knight-demo[data-bad] { --state: var(--lab); }
+  .head { display: flex; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+  .head [data-outcome] { color: var(--state); }
+  .tag { color: var(--lab); margin-right: 0.4rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 0.8rem 2rem; margin: 1rem 0; }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.3rem; align-content: start; }
+  legend { padding: 0; margin-bottom: 0.3rem; }
+  fieldset label { font-size: 0.92rem; display: flex; gap: 0.45rem; align-items: flex-start; }
+  input[type='checkbox'] { accent-color: var(--ink); margin-top: 0.25rem; }
+
+  .clock { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+  .run {
+    padding: 0.5rem 0.9rem;
+    font: 500 0.74rem var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background: var(--ink);
+    color: var(--bg);
+    border: 0;
+    cursor: pointer;
+  }
+  .run:hover { background: var(--lab); color: #fff; }
+  .clock input { flex: 1; min-width: 8rem; accent-color: var(--state); }
+  .t { font: 600 1.3rem var(--font-mono); display: grid; text-align: right; min-width: 5em; }
+  .t small { font: 500 0.66rem var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+  .servers { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.5rem; margin: 1.1rem 0 0.4rem; }
+  :global(knight-demo .server) {
+    aspect-ratio: 3 / 4;
+    border: 2px solid var(--muted);
+    background: repeating-linear-gradient(180deg, #1b211e 0 18%, #2a322d 18% 22%);
+    display: grid;
+    place-items: end center;
+    padding-bottom: 0.2rem;
+    transition: border-color 0.2s;
+  }
+  :global(knight-demo .server span) { font: 600 0.8rem var(--font-mono); color: #f3f4f0; }
+  :global(knight-demo .server[data-state='new']) { border-color: var(--explore); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--explore) 35%, transparent); }
+  :global(knight-demo .server[data-state='runaway']) { border-color: var(--lab); box-shadow: 0 0 0.6rem color-mix(in srgb, var(--lab) 60%, transparent); }
+  :global(knight-demo .server[data-state='halted']) { opacity: 0.45; }
+  .legend { font-size: 0.8rem; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; margin: 0 0 0.8rem; }
+  .key { width: 0.8rem; height: 0.8rem; border: 2px solid var(--muted); display: inline-block; }
+  .key.new { border-color: var(--explore); }
+  .key.runaway { border-color: var(--lab); }
+  .key.halted { opacity: 0.45; }
+
+  .readout { margin: 0 0 0.6rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+  @media (max-width: 520px) { .readout { grid-template-columns: 1fr; } }
+  .readout div { padding: 0.45rem 0.6rem; border: 1px solid var(--rule); background: var(--surface); }
+  .readout dd { margin: 0.15rem 0 0; font: 600 1.1rem var(--font-mono); font-variant-numeric: tabular-nums; }
+  .readout .loss dd { color: var(--state); font-size: 1.3rem; }
+
+  .chart { width: 100%; height: auto; border: 1px solid var(--rule); background: var(--bg); margin-bottom: 0.8rem; }
+  .axis { stroke: var(--rule); }
+  .rollback { stroke: var(--lab); stroke-dasharray: 3 3; opacity: 0.6; }
+  .line { fill: none; stroke: var(--lab); stroke-width: 2; }
+  .tick { font: 500 7px var(--font-mono); fill: var(--muted); }
+
+  .log {
+    list-style: none;
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border-left: 3px solid var(--state);
+    background: var(--bg);
+    font-size: 0.88rem;
+    min-height: 7.5em;
+    display: grid;
+    align-content: start;
+    gap: 0.25rem;
+  }
+  .log :global(span) { font: 500 0.75rem var(--font-mono); color: var(--muted); }
+</style>

@@ -1,0 +1,31 @@
+---
+// A real photo in a post, always with its credit and license. Captions say what the photo shows, not more.
+interface Props {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+  caption: string;
+  credit: string;
+  license: string;
+  /** The photo's page (e.g. on Wikimedia Commons), where the license and author are recorded. */
+  href: string;
+}
+const { src, alt, width, height, caption, credit, license, href } = Astro.props;
+---
+
+<figure class="photo">
+  <img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
+  <figcaption>
+    <span>{caption}</span>
+    <small>Photo: <a href={href} rel="noopener">{credit}</a> · {license}</small>
+  </figcaption>
+</figure>
+
+<style>
+  .photo { margin: 2rem 0; }
+  .photo img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); }
+  figcaption { display: grid; gap: 0.2rem; margin-top: 0.5rem; font-size: 0.88rem; color: var(--muted); }
+  small { font: 500 0.72rem var(--font-mono); letter-spacing: 0.02em; }
+  small a { color: inherit; }
+</style>

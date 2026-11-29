@@ -1,0 +1,131 @@
+---
+title: "Knight Capital: an old switch and a forgotten server"
+description: On 1 August 2012, one of eight servers missed an update, and an old program woke up. In 45 minutes it traded nearly 400 million shares nobody asked for, and lost over $460 million. Run the morning yourself.
+date: 2026-11-29
+episode: 5
+repoTag: ep-05
+video: /video/ep-05.mp4
+poster: /video/ep-05-poster.jpg
+tags: [post-mortem-lab, knight-capital, deployment, feature-flags]
+reading:
+  - { kind: report, title: "In the Matter of Knight Capital Americas LLC (order, Release No. 34-70694)", source: "US Securities and Exchange Commission, 2013", url: "https://www.sec.gov/litigation/admin/2013/34-70694.pdf" }
+  - { kind: article, title: "SEC charges Knight Capital with violations of market access rule", source: "US SEC press release, 2013", url: "https://www.sec.gov/news/press-release/2013-222" }
+  - { kind: video, title: "Analyst: Traders Saw Knight Glitch in Seconds", source: "Associated Press, August 2012 (YouTube)", url: "https://www.youtube.com/watch?v=pjixTeSPjGg" }
+---
+
+import KnightDemo from '../../../components/demos/KnightDemo.astro';
+import Photo from '../../../components/Photo.astro';
+import Callout from '../../../components/Callout.astro';
+
+On 1 August 2012, the New York Stock Exchange opened at 9:30 as usual. Over the next 45 minutes, the computers of one
+firm, Knight Capital, bought and sold more than 397 million shares that none of its customers had asked for. By the
+time they were stopped, Knight had lost more than $460 million.
+
+<Callout type="note" title="The short version">
+
+- Knight made trades for other people. About one in every ten trades in American stocks went through it.
+- It updated its software, and reused an old “switch” in the code to turn on the new feature.
+- The update reached seven of its eight servers. On the eighth, the switch woke up an old program that no longer knew
+  when to stop.
+- Nothing stopped it automatically, and an attempted fix made it worse.
+
+</Callout>
+
+<Callout type="note" title="Four terms you need">
+
+- **Order.** An instruction to buy or sell a number of shares, like “buy 1,000 shares of this company”.
+- **Router.** Knight’s program (called SMARS) that took a customer’s order and split it into small orders until it was
+  done. Think of a personal shopper buying in batches and ticking a counter, then stopping at 1,000.
+- **Switch (or flag).** A setting attached to an order that tells the program which feature to use. Programmers call
+  it a *flag*.
+- **Server.** One of the computers running the router. Knight ran it on eight of them, side by side.
+
+</Callout>
+
+## Run the morning
+
+Press **Run the morning**. Each box is one of Knight’s eight servers. Watch the eighth, then what happens when staff
+try to fix it. Then switch on any one of the fixes and run it again.
+
+<KnightDemo />
+
+## What happened
+
+Every step comes from the SEC’s order against Knight (2013).
+
+<Photo
+  src="/img/ep-05/floor.jpg"
+  alt="The New York Stock Exchange trading floor, crowded with trading booths, screens and traders"
+  width={1280}
+  height={857}
+  caption="The New York Stock Exchange trading floor. By 2012, most trading happened between computers."
+  credit="Carol M. Highsmith, Library of Congress"
+  license="Public domain"
+  href="https://commons.wikimedia.org/wiki/File:New_York_Stock_Exchange_trading_floor_on_Wall_Street,_New_York,_New_York_LCCN2011634218.tif"
+/>
+
+1. **A retired program, still there.** Knight stopped using a feature called *Power Peg* in 2003, but left its code on
+   the servers, still able to run.
+2. **Its counter was moved.** In 2005, the part of Power Peg that counted shares and told it to stop was moved
+   elsewhere in the code. Nobody retested Power Peg afterwards.
+3. **A reused switch.** In 2012, Knight wrote new code for a new NYSE service, the Retail Liquidity Program. The new
+   code replaced Power Peg and reused the switch that used to turn Power Peg on.
+4. **Seven of eight.** From 27 July, a technician copied the new code onto the servers by hand. One of the eight was
+   missed. No second person checked, and there was no written procedure saying someone should.
+5. **Warnings nobody read.** From 8:01 on the morning of 1 August, Knight’s systems sent 97 automatic emails mentioning
+   “Power Peg disabled”. They weren’t designed as alerts, and nobody acted on them.
+6. **9:30.** Orders arrived with the switch on. Seven servers ran the new code. The eighth ran Power Peg, which sent
+   orders again and again, with no idea that each customer’s order was already done.
+7. **The fix that made it worse.** Trying to find the problem, staff uninstalled the new code from the seven good
+   servers. Those servers now had the old code too, and started doing the same thing.
+8. **About 45 minutes.** By the time it stopped: over 4 million trades in 154 stocks, more than 397 million shares,
+   about $3.5 billion of stock Knight hadn’t meant to buy and $3.15 billion it hadn’t meant to sell. The loss was over
+   $460 million.
+
+<Photo
+  src="/img/ep-05/servers.jpg"
+  alt="Rows of server computers in racks, with blinking lights"
+  width={1280}
+  height={853}
+  caption="Servers in racks, like the eight that ran Knight’s router. (This photo is from an observatory, not Knight.)"
+  credit="NOIRLab/NSF/AURA/T. Slovinský"
+  license="CC BY 4.0"
+  href="https://commons.wikimedia.org/wiki/File:NOIRLab_HQ_Server_Racks_(6V6A0395-CC).jpg"
+/>
+
+<Callout type="lesson">
+Old code behind a reused switch is a trap waiting for someone to flip it. And a machine that trades in milliseconds
+needs a brake that doesn’t wait for a human to notice.
+</Callout>
+
+## Fix it
+
+Any one of these would have stopped it. In the simulation, each one brings the loss to zero.
+
+| Fix | What changes |
+|---|---|
+| A second person (or a script) checks all eight servers before the open | The missed server is found and updated; nothing runs away |
+| Delete old code instead of reusing its switch | On the missed server, the switch does nothing at all |
+| An automatic brake: a server that sends more than it was asked for stops itself | Each runaway server stops within a second |
+
+The SEC’s order is mostly about the third kind of fix. It found that Knight had no control comparing the orders
+leaving its router with the orders coming in, and no automatic limit that stopped trading when the firm’s exposure grew
+too large. Knight was fined $12 million.
+
+In the lab’s toolkit, `verifyFleet` is the second pair of eyes: it checks every server reports the expected version and
+names the ones that don’t.
+
+## What I simplified
+
+The SEC’s order gives the totals but not the minute-by-minute detail. In the simulation, each server gets one order
+with the switch on every minute, the staff rollback happens at 9:51 (the order doesn’t say when), and the loss grows
+with every unwanted share. Those choices are illustrative, tuned so the run that matches the real morning ends at the
+SEC’s totals: about 212 orders through Power Peg, 4 million trades and $460 million.
+
+Knight’s own estimate the day after was $440 million, which is the figure many articles quote. This page uses the
+SEC’s final figure.
+
+<Callout type="try">
+Run it locally: `git clone` the repo, `git checkout ep-05`, `npm install`, `npm test`. Then break something: in
+`router.ts`, leave a different server out of the deploy, or two, and see which tests notice.
+</Callout>
